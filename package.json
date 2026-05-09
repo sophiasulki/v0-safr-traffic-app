@@ -71,6 +71,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.2.0",
     "@types/mapbox-gl": "^3.5.0",
+    "@types/maplibre-gl": "^1.14.0",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
