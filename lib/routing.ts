@@ -219,6 +219,35 @@ export function haversineDistance(c1: Coordinates, c2: Coordinates): number {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+// Calculate the closest distance from a point to a line segment
+function pointToSegmentDistance(
+  point: Coordinates,
+  segStart: Coordinates,
+  segEnd: Coordinates
+): number {
+  const dx = segEnd.lng - segStart.lng
+  const dy = segEnd.lat - segStart.lat
+  
+  // If segment is a point, return distance to that point
+  const segLengthSq = dx * dx + dy * dy
+  if (segLengthSq === 0) {
+    return haversineDistance(point, segStart)
+  }
+  
+  // Calculate projection parameter t (0 to 1 means on segment)
+  const t = Math.max(0, Math.min(1,
+    ((point.lng - segStart.lng) * dx + (point.lat - segStart.lat) * dy) / segLengthSq
+  ))
+  
+  // Find the closest point on the segment
+  const closestPoint: Coordinates = {
+    lng: segStart.lng + t * dx,
+    lat: segStart.lat + t * dy,
+  }
+  
+  return haversineDistance(point, closestPoint)
+}
+
 // Find hazards that are within a certain distance of the route
 export function findHazardsAlongRoute(
   routeGeometry: GeoJSON.LineString,
@@ -233,11 +262,10 @@ export function findHazardsAlongRoute(
       const segmentStart = { lng: routeCoords[i][0], lat: routeCoords[i][1] }
       const segmentEnd = { lng: routeCoords[i + 1][0], lat: routeCoords[i + 1][1] }
       
-      // Simple point-to-segment distance check
-      const distToStart = haversineDistance(hazard.location, segmentStart)
-      const distToEnd = haversineDistance(hazard.location, segmentEnd)
+      // Calculate actual closest distance to the line segment
+      const dist = pointToSegmentDistance(hazard.location, segmentStart, segmentEnd)
       
-      if (distToStart < bufferMeters || distToEnd < bufferMeters) {
+      if (dist < bufferMeters) {
         return true
       }
     }
