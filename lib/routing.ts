@@ -95,25 +95,37 @@ export async function getOSRMRoute(
   }
 }
 
-// Calculate avoidance waypoints based on hazards
-// For "safest" route, we add waypoints to redirect around high-risk areas
+// Cost-benefit constraint: max 100m extra distance per 1 penalty point avoided
+const MAX_DETOUR_METERS_PER_POINT = 100
+
+// Calculate avoidance waypoints based on hazards with cost-benefit analysis
+// Only add waypoints if the detour cost is justified by the hazard severity
 export function calculateAvoidanceWaypoints(
   origin: Coordinates,
   destination: Coordinates,
   hazards: Hazard[],
-  mode: TravelMode
+  mode: TravelMode,
+  routeType: 'safest' | 'balanced' = 'safest'
 ): Coordinates[] {
-  // Filter to only active, high-severity hazards
+  // Filter to only active hazards, with different thresholds based on route type
+  const minPenalty = routeType === 'safest' ? 8 : 15
+  const minSeverities = routeType === 'safest' 
+    ? ['critical', 'high', 'moderate'] 
+    : ['critical', 'high']
+  
   const dangerousHazards = hazards.filter(h => 
     h.is_active && 
-    (h.severity === 'critical' || h.severity === 'high') &&
-    h.penalty >= 15
+    minSeverities.includes(h.severity) &&
+    h.penalty >= minPenalty
   )
 
   if (dangerousHazards.length === 0) {
     return []
   }
 
+  // Calculate the direct distance
+  const directDistance = haversineDistance(origin, destination)
+  
   // Calculate the direct line between origin and destination
   const directPath = {
     minLng: Math.min(origin.lng, destination.lng),
@@ -137,9 +149,9 @@ export function calculateAvoidanceWaypoints(
     return []
   }
 
-  // Calculate avoidance waypoints by shifting perpendicular to the hazard
-  const waypoints: Coordinates[] = []
-  
+  // Sort hazards by penalty (highest first) to prioritize avoiding worst hazards
+  const sortedHazards = [...hazardsNearPath].sort((a, b) => b.penalty - a.penalty)
+
   // Direction vector from origin to destination
   const dx = destination.lng - origin.lng
   const dy = destination.lat - origin.lat
@@ -149,21 +161,53 @@ export function calculateAvoidanceWaypoints(
   const perpX = -dy / length
   const perpY = dx / length
   
-  // Avoidance distance based on mode (walking needs more avoidance)
-  const avoidanceDistance = mode === 'walking' ? 0.003 : mode === 'biking' ? 0.002 : 0.001
+  // Base avoidance distance based on mode
+  const baseAvoidanceDistance = mode === 'walking' ? 0.003 : mode === 'biking' ? 0.002 : 0.0015
 
-  for (const hazard of hazardsNearPath.slice(0, 3)) { // Max 3 waypoints
-    // Shift waypoint perpendicular to the path, away from hazard cluster
-    // Determine which side to shift to (alternate or based on hazard position)
-    const hazardProgress = (hazard.location.lng - origin.lng) / dx
-    
-    // Add waypoint slightly before and after the hazard
-    if (hazardProgress > 0.1 && hazardProgress < 0.9) {
-      waypoints.push({
-        lng: hazard.location.lng + perpX * avoidanceDistance,
-        lat: hazard.location.lat + perpY * avoidanceDistance,
-      })
+  const waypoints: Coordinates[] = []
+  let totalEstimatedDetour = 0
+  
+  // Calculate max allowed detour based on total penalty points we could avoid
+  const totalPenaltyPoints = sortedHazards.reduce((sum, h) => sum + h.penalty, 0)
+  const maxAllowedDetour = totalPenaltyPoints * MAX_DETOUR_METERS_PER_POINT
+
+  for (const hazard of sortedHazards) {
+    // Calculate the estimated detour for avoiding this hazard
+    const avoidancePoint = {
+      lng: hazard.location.lng + perpX * baseAvoidanceDistance,
+      lat: hazard.location.lat + perpY * baseAvoidanceDistance,
     }
+    
+    // Estimate extra distance from this waypoint
+    const hazardProgress = Math.max(0.1, Math.min(0.9, 
+      (hazard.location.lng - origin.lng) / dx
+    ))
+    
+    // Point on direct line at same progress
+    const directPoint = {
+      lng: origin.lng + dx * hazardProgress,
+      lat: origin.lat + dy * hazardProgress,
+    }
+    
+    // Extra distance is roughly 2x the perpendicular shift (go around and back)
+    const estimatedExtraDistance = haversineDistance(directPoint, avoidancePoint) * 2
+    
+    // Cost-benefit check: only add waypoint if detour is justified
+    // Max detour = penalty * 100m (0.1km per point)
+    const maxDetourForThisHazard = hazard.penalty * MAX_DETOUR_METERS_PER_POINT
+    
+    if (estimatedExtraDistance <= maxDetourForThisHazard && 
+        totalEstimatedDetour + estimatedExtraDistance <= maxAllowedDetour) {
+      
+      // Only add if hazard is along the path (not at very start/end)
+      if (hazardProgress > 0.1 && hazardProgress < 0.9) {
+        waypoints.push(avoidancePoint)
+        totalEstimatedDetour += estimatedExtraDistance
+      }
+    }
+    
+    // Limit to 4 waypoints max to avoid overly complex routes
+    if (waypoints.length >= 4) break
   }
 
   // Sort waypoints by their progress along the route
