@@ -10,7 +10,6 @@ import {
   Footprints, 
   Shield, 
   Gauge, 
-  Zap,
   Navigation,
   MapPin,
   ArrowRight,
@@ -61,7 +60,6 @@ export function RoutePanel({
   const routeTypes: { type: RouteType; icon: typeof Shield; label: string; description: string }[] = [
     { type: 'safest', icon: Shield, label: 'Safest', description: 'Prioritize safety' },
     { type: 'balanced', icon: Gauge, label: 'Balanced', description: 'Balance safety & speed' },
-    { type: 'fastest', icon: Zap, label: 'Fastest', description: 'Prioritize speed' },
   ]
 
   const locationEntries = Object.entries(SF_LOCATIONS)
