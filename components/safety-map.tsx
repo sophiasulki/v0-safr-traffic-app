@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useCallback, useEffect } from 'react'
-import Map, { Source, Layer, Marker, NavigationControl, type MapRef } from 'react-map-gl'
+import Map, { Source, Layer, Marker, NavigationControl, type MapRef } from 'react-map-gl/mapbox'
 import type { StreetSegment, Hazard, Route, Coordinates } from '@/lib/types'
 import { getSafetyColor, getSafetyLevel } from '@/lib/types'
 import { AlertTriangle, Construction, Lightbulb, Car, Users } from 'lucide-react'
