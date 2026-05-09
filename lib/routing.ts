@@ -124,7 +124,7 @@ export function calculateAvoidanceWaypoints(
 
   // Find hazards that are near the direct path
   const hazardsNearPath = dangerousHazards.filter(h => {
-    const buffer = 0.002 // ~200m buffer
+    const buffer = 0.001 // ~100m buffer
     return (
       h.location.lng >= directPath.minLng - buffer &&
       h.location.lng <= directPath.maxLng + buffer &&
