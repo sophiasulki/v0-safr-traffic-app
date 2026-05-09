@@ -127,26 +127,60 @@ export function SafetyMap({
           />
         </Source>
 
-        {/* Route layer */}
+        {/* Route layer - highlighted with glow and animation */}
         {routeGeoJSON && (
           <Source id="route" type="geojson" data={routeGeoJSON}>
+            {/* Outer glow - wide and soft */}
+            <Layer
+              id="route-line-outer-glow"
+              type="line"
+              paint={{
+                'line-color': getSafetyColor(route!.total_safety_score),
+                'line-width': 20,
+                'line-opacity': 0.15,
+                'line-blur': 8,
+              }}
+            />
+            {/* Inner glow */}
             <Layer
               id="route-line-glow"
               type="line"
               paint={{
                 'line-color': getSafetyColor(route!.total_safety_score),
                 'line-width': 12,
-                'line-opacity': 0.3,
-                'line-blur': 4,
+                'line-opacity': 0.4,
+                'line-blur': 3,
               }}
             />
+            {/* White border for contrast */}
+            <Layer
+              id="route-line-border"
+              type="line"
+              paint={{
+                'line-color': '#ffffff',
+                'line-width': 8,
+                'line-opacity': 0.9,
+              }}
+            />
+            {/* Main route line */}
             <Layer
               id="route-line"
               type="line"
               paint={{
                 'line-color': getSafetyColor(route!.total_safety_score),
-                'line-width': 5,
+                'line-width': 6,
                 'line-opacity': 1,
+              }}
+            />
+            {/* Animated dashes on top */}
+            <Layer
+              id="route-line-animated"
+              type="line"
+              paint={{
+                'line-color': '#ffffff',
+                'line-width': 2,
+                'line-opacity': 0.8,
+                'line-dasharray': [2, 4],
               }}
             />
           </Source>
