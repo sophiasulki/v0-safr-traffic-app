@@ -12,29 +12,51 @@ export async function POST(request: Request) {
     // Get active hazards from database
     const hazards = await getActiveHazards()
 
-    // Calculate waypoints for safer routing (only for safest/balanced routes)
-    let waypoints: { lng: number; lat: number }[] = []
-    if (route_type === 'safest') {
-      waypoints = calculateAvoidanceWaypoints(origin, destination, hazards, travel_mode)
-    } else if (route_type === 'balanced') {
-      // For balanced, only avoid critical hazards
-      const criticalHazards = hazards.filter(h => h.severity === 'critical')
-      waypoints = calculateAvoidanceWaypoints(origin, destination, criticalHazards, travel_mode)
-    }
-    // For 'fastest', no avoidance waypoints - direct route
-
-    // Get real route from OSRM
-    const osrmRoute = await getOSRMRoute(origin, destination, travel_mode, waypoints)
-
-    if (!osrmRoute) {
+    // Always get the direct route first as baseline
+    const directRoute = await getOSRMRoute(origin, destination, travel_mode, [])
+    
+    if (!directRoute) {
       return NextResponse.json(
         { error: 'Could not calculate route. Please try different locations.' },
         { status: 400 }
       )
     }
 
-    // Find hazards along the actual route
-    const routeHazards = findHazardsAlongRoute(osrmRoute.geometry, hazards, 150)
+    // Find hazards along the direct route
+    const directRouteHazards = findHazardsAlongRoute(directRoute.geometry, hazards, 150)
+    const directRouteScore = calculateRouteScoreFromHazards(directRouteHazards, travel_mode)
+
+    // For safest/balanced, try to find a better route with avoidance waypoints
+    let finalRoute = directRoute
+    let routeHazards = directRouteHazards
+
+    if (route_type === 'safest' || route_type === 'balanced') {
+      const avoidanceHazards = route_type === 'balanced' 
+        ? hazards.filter(h => h.severity === 'critical')
+        : hazards
+
+      const waypoints = calculateAvoidanceWaypoints(origin, destination, avoidanceHazards, travel_mode)
+      
+      if (waypoints.length > 0) {
+        const safeRoute = await getOSRMRoute(origin, destination, travel_mode, waypoints)
+        
+        if (safeRoute) {
+          // Find hazards along the safe route
+          const safeRouteHazards = findHazardsAlongRoute(safeRoute.geometry, hazards, 150)
+          const safeRouteScore = calculateRouteScoreFromHazards(safeRouteHazards, travel_mode)
+          
+          // Only use the safe route if it's ACTUALLY safer
+          // Also check that the detour isn't excessive (max 50% longer)
+          const maxAllowedDistance = directRoute.distance * 1.5
+          
+          if (safeRouteScore > directRouteScore && safeRoute.distance <= maxAllowedDistance) {
+            finalRoute = safeRoute
+            routeHazards = safeRouteHazards
+          }
+        }
+      }
+    }
+    // For 'fastest', we already have the direct route
 
     // Calculate safety score based on hazards along route
     // Create virtual segments for scoring
@@ -42,7 +64,7 @@ export async function POST(request: Request) {
       segment: {
         id: 'route-segment',
         name: 'Route',
-        geometry: osrmRoute.geometry,
+        geometry: finalRoute.geometry,
         base_safety_score: 85, // Default base score
         speed_limit: travel_mode === 'driving' ? 35 : travel_mode === 'biking' ? 20 : 5,
         has_bike_lane: travel_mode === 'biking',
@@ -59,10 +81,10 @@ export async function POST(request: Request) {
       id: crypto.randomUUID(),
       segments: routeSegments,
       total_safety_score: totalSafetyScore,
-      distance_meters: Math.round(osrmRoute.distance),
-      duration_seconds: Math.round(osrmRoute.duration),
+      distance_meters: Math.round(finalRoute.distance),
+      duration_seconds: Math.round(finalRoute.duration),
       hazards: routeHazards,
-      geometry: osrmRoute.geometry,
+      geometry: finalRoute.geometry,
     }
 
     return NextResponse.json({ route })

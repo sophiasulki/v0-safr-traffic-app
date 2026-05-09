@@ -95,8 +95,26 @@ export async function getOSRMRoute(
   }
 }
 
+// Calculate total hazard penalty for a given point (used to evaluate which side is safer)
+function calculateHazardDensity(
+  point: Coordinates,
+  hazards: Hazard[],
+  radiusMeters: number = 200
+): number {
+  let totalPenalty = 0
+  for (const hazard of hazards) {
+    const dist = haversineDistance(point, hazard.location)
+    if (dist < radiusMeters) {
+      // Weight by proximity - closer hazards contribute more
+      const proximityWeight = 1 - (dist / radiusMeters)
+      totalPenalty += hazard.penalty * proximityWeight
+    }
+  }
+  return totalPenalty
+}
+
 // Calculate avoidance waypoints based on hazards
-// For "safest" route, we add waypoints to redirect around high-risk areas
+// Checks BOTH sides and picks the safer direction for each waypoint
 export function calculateAvoidanceWaypoints(
   origin: Coordinates,
   destination: Coordinates,
@@ -137,7 +155,9 @@ export function calculateAvoidanceWaypoints(
     return []
   }
 
-  // Calculate avoidance waypoints by shifting perpendicular to the hazard
+  // Sort hazards by penalty (highest first) to prioritize avoiding worst hazards
+  const sortedHazards = [...hazardsNearPath].sort((a, b) => b.penalty - a.penalty)
+
   const waypoints: Coordinates[] = []
   
   // Direction vector from origin to destination
@@ -145,31 +165,43 @@ export function calculateAvoidanceWaypoints(
   const dy = destination.lat - origin.lat
   const length = Math.sqrt(dx * dx + dy * dy)
   
-  // Perpendicular vector (normalized)
+  // Perpendicular vectors (normalized) - both directions
   const perpX = -dy / length
   const perpY = dx / length
   
   // Avoidance distance based on mode (walking needs more avoidance)
   const avoidanceDistance = mode === 'walking' ? 0.003 : mode === 'biking' ? 0.002 : 0.001
 
-  for (const hazard of hazardsNearPath.slice(0, 3)) { // Max 3 waypoints
-    // Shift waypoint perpendicular to the path, away from hazard cluster
-    // Determine which side to shift to (alternate or based on hazard position)
-    const hazardProgress = (hazard.location.lng - origin.lng) / dx
+  for (const hazard of sortedHazards.slice(0, 3)) { // Max 3 waypoints
+    const hazardProgress = dx !== 0 ? (hazard.location.lng - origin.lng) / dx : 0.5
     
-    // Add waypoint slightly before and after the hazard
+    // Only add waypoint if hazard is along the middle portion of the path
     if (hazardProgress > 0.1 && hazardProgress < 0.9) {
-      waypoints.push({
+      // Calculate BOTH possible waypoints (left and right of path)
+      const waypointLeft: Coordinates = {
         lng: hazard.location.lng + perpX * avoidanceDistance,
         lat: hazard.location.lat + perpY * avoidanceDistance,
-      })
+      }
+      const waypointRight: Coordinates = {
+        lng: hazard.location.lng - perpX * avoidanceDistance,
+        lat: hazard.location.lat - perpY * avoidanceDistance,
+      }
+
+      // Calculate hazard density on both sides
+      const leftDensity = calculateHazardDensity(waypointLeft, dangerousHazards, 300)
+      const rightDensity = calculateHazardDensity(waypointRight, dangerousHazards, 300)
+
+      // Pick the side with FEWER/LOWER hazards
+      const bestWaypoint = leftDensity <= rightDensity ? waypointLeft : waypointRight
+      
+      waypoints.push(bestWaypoint)
     }
   }
 
   // Sort waypoints by their progress along the route
   waypoints.sort((a, b) => {
-    const progressA = (a.lng - origin.lng) / dx
-    const progressB = (b.lng - origin.lng) / dx
+    const progressA = dx !== 0 ? (a.lng - origin.lng) / dx : 0
+    const progressB = dx !== 0 ? (b.lng - origin.lng) / dx : 0
     return progressA - progressB
   })
 
