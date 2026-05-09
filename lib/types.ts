@@ -1,7 +1,7 @@
 // SAFR Core Types
 
 export type TravelMode = 'driving' | 'walking' | 'biking'
-export type RouteType = 'safest' | 'balanced' | 'shortest'
+export type RouteType = 'safest' | 'balanced' | 'fastest'
 export type Severity = 'critical' | 'high' | 'moderate' | 'low'
 export type LightingQuality = 'good' | 'moderate' | 'poor'
 
