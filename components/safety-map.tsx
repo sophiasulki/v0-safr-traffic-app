@@ -16,8 +16,8 @@ interface SafetyMapProps {
   onMapClick?: (coords: Coordinates) => void
 }
 
-// Free dark map style from CartoCDN (no API key required)
-const MAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
+// Free light map style from CartoCDN (no API key required)
+const MAP_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
 
 // SF center coordinates
 const SF_CENTER = { lng: -122.4194, lat: 37.7749 }
@@ -152,12 +152,12 @@ export function SafetyMap({
                 'line-blur': 3,
               }}
             />
-            {/* White border for contrast */}
+            {/* Dark border for contrast on light map */}
             <Layer
               id="route-line-border"
               type="line"
               paint={{
-                'line-color': '#ffffff',
+                'line-color': '#1e3a5f',
                 'line-width': 8,
                 'line-opacity': 0.9,
               }}
@@ -177,9 +177,9 @@ export function SafetyMap({
               id="route-line-animated"
               type="line"
               paint={{
-                'line-color': '#ffffff',
+                'line-color': '#1e3a5f',
                 'line-width': 2,
-                'line-opacity': 0.8,
+                'line-opacity': 0.6,
                 'line-dasharray': [2, 4],
               }}
             />
