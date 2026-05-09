@@ -95,6 +95,160 @@ export async function getOSRMRoute(
   }
 }
 
+// Get ALL alternative routes from OSRM (up to 3 alternatives)
+export async function getOSRMAlternatives(
+  origin: Coordinates,
+  destination: Coordinates,
+  mode: TravelMode
+): Promise<OSRMRoute[]> {
+  try {
+    const profile = OSRM_PROFILES[mode]
+    const coordsString = `${origin.lng},${origin.lat};${destination.lng},${destination.lat}`
+
+    // Request alternatives=true to get multiple route options
+    const url = `${OSRM_BASE_URL}/route/v1/${profile}/${coordsString}?overview=full&geometries=geojson&steps=true&alternatives=true`
+    
+    const response = await fetch(url)
+    if (!response.ok) {
+      console.error('OSRM alternatives request failed:', response.status)
+      return []
+    }
+
+    const data: OSRMResponse = await response.json()
+    
+    if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
+      return []
+    }
+
+    return data.routes.map(route => ({
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: route.geometry.coordinates,
+      },
+      distance: route.distance,
+      duration: route.duration,
+      waypoints: data.waypoints,
+    }))
+  } catch (error) {
+    console.error('Error fetching OSRM alternatives:', error)
+    return []
+  }
+}
+
+// Generate waypoint variations to explore more route options
+export function generateWaypointVariations(
+  origin: Coordinates,
+  destination: Coordinates,
+  hazards: Hazard[],
+  mode: TravelMode
+): Coordinates[][] {
+  const variations: Coordinates[][] = []
+  
+  // Direction vector
+  const dx = destination.lng - origin.lng
+  const dy = destination.lat - origin.lat
+  const length = Math.sqrt(dx * dx + dy * dy)
+  
+  if (length === 0) return variations
+  
+  // Perpendicular vector
+  const perpX = -dy / length
+  const perpY = dx / length
+  
+  // Generate waypoints at different offsets along the path
+  const offsets = [0.25, 0.5, 0.75] // 25%, 50%, 75% along the path
+  const distances = mode === 'walking' ? [0.003, 0.005, 0.008] : 
+                    mode === 'biking' ? [0.004, 0.007, 0.01] : 
+                    [0.005, 0.01, 0.015]
+  
+  for (const offset of offsets) {
+    const midPoint = {
+      lng: origin.lng + dx * offset,
+      lat: origin.lat + dy * offset,
+    }
+    
+    for (const dist of distances) {
+      // Left variation
+      variations.push([{
+        lng: midPoint.lng + perpX * dist,
+        lat: midPoint.lat + perpY * dist,
+      }])
+      
+      // Right variation
+      variations.push([{
+        lng: midPoint.lng - perpX * dist,
+        lat: midPoint.lat - perpY * dist,
+      }])
+    }
+  }
+  
+  return variations
+}
+
+// Evaluate and rank all possible routes, returning the best one within distance limit
+export async function findBestRouteWithinLimit(
+  origin: Coordinates,
+  destination: Coordinates,
+  mode: TravelMode,
+  hazards: Hazard[],
+  shortestDistance: number,
+  maxExtraDistance: number, // in meters (e.g., 2000 for 2km)
+  bufferDistance: number,
+  calculateScore: (hazards: Hazard[], mode: TravelMode) => number
+): Promise<{ route: OSRMRoute; hazards: Hazard[]; score: number } | null> {
+  const maxDistance = shortestDistance + maxExtraDistance
+  const candidates: { route: OSRMRoute; hazards: Hazard[]; score: number }[] = []
+  
+  // 1. Get OSRM native alternatives
+  const alternatives = await getOSRMAlternatives(origin, destination, mode)
+  
+  for (const route of alternatives) {
+    if (route.distance <= maxDistance) {
+      const routeHazards = findHazardsAlongRoute(route.geometry, hazards, bufferDistance)
+      const score = calculateScore(routeHazards, mode)
+      candidates.push({ route, hazards: routeHazards, score })
+    }
+  }
+  
+  // 2. Generate waypoint variations and get those routes
+  const waypointVariations = generateWaypointVariations(origin, destination, hazards, mode)
+  
+  // Fetch routes for variations in parallel (limit to 6 to avoid rate limiting)
+  const variationPromises = waypointVariations.slice(0, 6).map(waypoints =>
+    getOSRMRoute(origin, destination, mode, waypoints)
+  )
+  
+  const variationRoutes = await Promise.all(variationPromises)
+  
+  for (const route of variationRoutes) {
+    if (route && route.distance <= maxDistance) {
+      // Check if this route is meaningfully different from existing candidates
+      const isDifferent = candidates.every(c => 
+        Math.abs(c.route.distance - route.distance) > 50 || // 50m difference
+        Math.abs(c.score - calculateScore(findHazardsAlongRoute(route.geometry, hazards, bufferDistance), mode)) > 2
+      )
+      
+      if (isDifferent || candidates.length === 0) {
+        const routeHazards = findHazardsAlongRoute(route.geometry, hazards, bufferDistance)
+        const score = calculateScore(routeHazards, mode)
+        candidates.push({ route, hazards: routeHazards, score })
+      }
+    }
+  }
+  
+  if (candidates.length === 0) {
+    return null
+  }
+  
+  // Sort by safety score (highest first), then by distance (shortest first) for ties
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score
+    return a.route.distance - b.route.distance
+  })
+  
+  return candidates[0]
+}
+
 // Route type determines how aggressively we avoid hazards
 export type RoutePreference = 'safest' | 'balanced' | 'shortest'
 

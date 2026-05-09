@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getActiveHazards } from '@/lib/data'
-import { getOSRMRoute, calculateAvoidanceWaypoints, findHazardsAlongRoute, type RoutePreference } from '@/lib/routing'
+import { getOSRMRoute, findHazardsAlongRoute, findBestRouteWithinLimit, type RoutePreference } from '@/lib/routing'
 import { calculateSegmentSafetyScore, calculateRouteSafetyScore } from '@/lib/safety-engine'
 import type { RouteRequest, Route, RouteSegment, Hazard, TravelMode } from '@/lib/types'
 
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     // Map route_type to RoutePreference
     const routePreference: RoutePreference = route_type === 'fastest' ? 'shortest' : route_type
 
-    // Always get the direct route first as baseline (this is the "shortest" route)
+    // Always get the direct/shortest route first as baseline
     const directRoute = await getOSRMRoute(origin, destination, travel_mode, [])
     
     if (!directRoute) {
@@ -30,62 +30,50 @@ export async function POST(request: Request) {
     const directRouteHazards = findHazardsAlongRoute(directRoute.geometry, hazards, bufferDistance)
     const directRouteScore = calculateRouteScoreFromHazards(directRouteHazards, travel_mode)
 
-    // For safest/balanced, try to find a better route with avoidance waypoints
+    // Initialize with the direct route
     let finalRoute = directRoute
     let routeHazards = directRouteHazards
+    let finalScore = directRouteScore
 
     if (routePreference === 'safest' || routePreference === 'balanced') {
-      // Calculate avoidance waypoints with mode and preference awareness
-      const waypoints = calculateAvoidanceWaypoints(
-        origin, 
-        destination, 
-        hazards, 
+      // Search ALL possible routes within 2km of shortest distance
+      // Safest: search full 2km range
+      // Balanced: search 1km range
+      const maxExtraDistance = routePreference === 'safest' ? 2000 : 1000
+      
+      const bestRoute = await findBestRouteWithinLimit(
+        origin,
+        destination,
         travel_mode,
-        routePreference
+        hazards,
+        directRoute.distance,
+        maxExtraDistance,
+        bufferDistance,
+        calculateRouteScoreFromHazards
       )
       
-      if (waypoints.length > 0) {
-        const safeRoute = await getOSRMRoute(origin, destination, travel_mode, waypoints)
-        
-        if (safeRoute) {
-          // Find hazards along the safe route
-          const safeRouteHazards = findHazardsAlongRoute(safeRoute.geometry, hazards, bufferDistance)
-          const safeRouteScore = calculateRouteScoreFromHazards(safeRouteHazards, travel_mode)
-          
-          // Max allowed detour depends on route preference and mode
-          // Safest allows more detour, walking/biking allows more than driving
-          const baseMaxDetour = routePreference === 'safest' ? 1.6 : 1.3
-          const modeMultiplier = travel_mode === 'walking' ? 1.2 : travel_mode === 'biking' ? 1.1 : 1.0
-          const maxAllowedDistance = directRoute.distance * baseMaxDetour * modeMultiplier
-          
-          // Use the safe route if it's safer OR same score but significantly different path
-          const isSafer = safeRouteScore > directRouteScore
-          const withinLimit = safeRoute.distance <= maxAllowedDistance
-          
-          if (isSafer && withinLimit) {
-            finalRoute = safeRoute
-            routeHazards = safeRouteHazards
-          }
-        }
+      if (bestRoute && bestRoute.score > directRouteScore) {
+        finalRoute = bestRoute.route
+        routeHazards = bestRoute.hazards
+        finalScore = bestRoute.score
       }
     }
     // For 'shortest' (fastest), we use the direct route as-is
 
-    // Calculate safety score based on hazards along route
     // Create virtual segments for scoring
     const routeSegments: RouteSegment[] = [{
       segment: {
         id: 'route-segment',
         name: 'Route',
         geometry: finalRoute.geometry,
-        base_safety_score: 85, // Default base score
+        base_safety_score: 85,
         speed_limit: travel_mode === 'driving' ? 35 : travel_mode === 'biking' ? 20 : 5,
         has_bike_lane: travel_mode === 'biking',
         has_sidewalk: travel_mode === 'walking',
         lighting_quality: 'moderate',
       },
       hazards: routeHazards,
-      adjusted_score: calculateRouteScoreFromHazards(routeHazards, travel_mode),
+      adjusted_score: finalScore,
     }]
 
     const totalSafetyScore = calculateRouteSafetyScore(routeSegments)
