@@ -189,7 +189,7 @@ export function AIAnalysisPanel({ route, mode, isOpen, onClose }: AIAnalysisPane
             )}
 
             {analysis && (
-              <div className="prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-semibold prose-headings:mt-4 prose-headings:mb-2 prose-p:text-foreground/90 prose-p:leading-relaxed prose-p:my-2 prose-strong:text-foreground prose-strong:font-semibold prose-ul:my-2 prose-ul:text-foreground/90 prose-li:my-0.5 prose-li:marker:text-primary">
+              <div className="prose prose-sm max-w-none prose-headings:text-foreground prose-headings:font-semibold prose-headings:mt-4 prose-headings:mb-2 prose-p:text-foreground/90 prose-p:leading-relaxed prose-p:my-2 prose-strong:text-foreground prose-strong:font-semibold prose-ul:my-2 prose-ul:pl-5 prose-ul:list-disc prose-ul:text-foreground/90 prose-ol:my-2 prose-ol:pl-5 prose-ol:list-decimal prose-ol:text-foreground/90 prose-li:my-1 prose-li:pl-1 prose-li:marker:text-primary">
                 <ReactMarkdown>
                   {analysis}
                 </ReactMarkdown>
