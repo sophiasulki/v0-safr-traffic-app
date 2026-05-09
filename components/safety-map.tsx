@@ -1,11 +1,11 @@
 'use client'
 
 import { useRef, useCallback, useEffect } from 'react'
-import Map, { Source, Layer, Marker, NavigationControl, type MapRef } from 'react-map-gl/mapbox'
+import Map, { Source, Layer, Marker, NavigationControl, type MapRef } from 'react-map-gl/maplibre'
 import type { StreetSegment, Hazard, Route, Coordinates } from '@/lib/types'
-import { getSafetyColor, getSafetyLevel } from '@/lib/types'
+import { getSafetyColor } from '@/lib/types'
 import { AlertTriangle, Construction, Lightbulb, Car, Users } from 'lucide-react'
-import 'mapbox-gl/dist/mapbox-gl.css'
+import 'maplibre-gl/dist/maplibre-gl.css'
 
 interface SafetyMapProps {
   segments: StreetSegment[]
@@ -16,7 +16,8 @@ interface SafetyMapProps {
   onMapClick?: (coords: Coordinates) => void
 }
 
-const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || 'pk.eyJ1IjoibWFwYm94IiwiYSI6ImNpejY4M29iazA2Z2gycXA4N2pmbDZmangifQ.-g_vE53SD2WrJ6tFX7QHmA'
+// Free dark map style from CartoCDN (no API key required)
+const MAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
 
 // SF center coordinates
 const SF_CENTER = { lng: -122.4194, lat: 37.7749 }
@@ -101,14 +102,13 @@ export function SafetyMap({
     <div className="relative h-full w-full">
       <Map
         ref={mapRef}
-        mapboxAccessToken={MAPBOX_TOKEN}
         initialViewState={{
           longitude: SF_CENTER.lng,
           latitude: SF_CENTER.lat,
           zoom: 13,
         }}
         style={{ width: '100%', height: '100%' }}
-        mapStyle="mapbox://styles/mapbox/dark-v11"
+        mapStyle={MAP_STYLE}
         onClick={handleMapClick}
         cursor="crosshair"
       >
