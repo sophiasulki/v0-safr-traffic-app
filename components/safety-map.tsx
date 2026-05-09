@@ -32,21 +32,6 @@ export function SafetyMap({
 }: SafetyMapProps) {
   const mapRef = useRef<MapRef>(null)
 
-  // Convert segments to GeoJSON for visualization
-  const segmentsGeoJSON = {
-    type: 'FeatureCollection' as const,
-    features: segments.map(segment => ({
-      type: 'Feature' as const,
-      properties: {
-        id: segment.id,
-        name: segment.name,
-        safety_score: segment.base_safety_score,
-        color: getSafetyColor(segment.base_safety_score),
-      },
-      geometry: segment.geometry,
-    })),
-  }
-
   // Convert route to GeoJSON
   const routeGeoJSON = route ? {
     type: 'FeatureCollection' as const,
@@ -113,19 +98,6 @@ export function SafetyMap({
         cursor="crosshair"
       >
         <NavigationControl position="bottom-right" />
-
-        {/* Street segments layer */}
-        <Source id="segments" type="geojson" data={segmentsGeoJSON}>
-          <Layer
-            id="segments-line"
-            type="line"
-            paint={{
-              'line-color': ['get', 'color'],
-              'line-width': 4,
-              'line-opacity': 0.7,
-            }}
-          />
-        </Source>
 
         {/* Route layer - highlighted with glow and animation */}
         {routeGeoJSON && (
