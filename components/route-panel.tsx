@@ -58,8 +58,9 @@ export function RoutePanel({
   ]
 
   const routeTypes: { type: RouteType; icon: typeof Shield; label: string; description: string }[] = [
-    { type: 'safest', icon: Shield, label: 'Safest', description: 'Prioritize safety' },
-    { type: 'balanced', icon: Gauge, label: 'Balanced', description: 'Balance safety & speed' },
+    { type: 'safest', icon: Shield, label: 'Safest', description: 'Avoids hazardous areas' },
+    { type: 'balanced', icon: Gauge, label: 'Balanced', description: 'Avoids critical hazards' },
+    { type: 'fastest', icon: Navigation, label: 'Shortest', description: 'Most direct route' },
   ]
 
   const locationEntries = Object.entries(SF_LOCATIONS)

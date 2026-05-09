@@ -1,0 +1,214 @@
+// OSRM (Open Source Routing Machine) integration for real street routing
+// Uses the public OSRM demo server - for production, host your own OSRM instance
+
+import type { Coordinates, TravelMode, Hazard } from './types'
+
+// OSRM profiles map to our travel modes
+const OSRM_PROFILES: Record<TravelMode, string> = {
+  driving: 'car',
+  biking: 'bike',
+  walking: 'foot',
+}
+
+// OSRM public demo server
+const OSRM_BASE_URL = 'https://router.project-osrm.org'
+
+export interface OSRMRoute {
+  geometry: GeoJSON.LineString
+  distance: number // meters
+  duration: number // seconds
+  waypoints: { location: [number, number]; name: string }[]
+}
+
+export interface OSRMResponse {
+  code: string
+  routes: {
+    geometry: {
+      type: 'LineString'
+      coordinates: [number, number][]
+    }
+    distance: number
+    duration: number
+    legs: {
+      distance: number
+      duration: number
+      steps: {
+        geometry: { coordinates: [number, number][] }
+        distance: number
+        duration: number
+        name: string
+        maneuver: { location: [number, number] }
+      }[]
+    }[]
+  }[]
+  waypoints: {
+    location: [number, number]
+    name: string
+  }[]
+}
+
+// Get route from OSRM
+export async function getOSRMRoute(
+  origin: Coordinates,
+  destination: Coordinates,
+  mode: TravelMode,
+  waypoints: Coordinates[] = []
+): Promise<OSRMRoute | null> {
+  try {
+    const profile = OSRM_PROFILES[mode]
+    
+    // Build coordinates string: origin;waypoint1;waypoint2;...;destination
+    const allPoints = [origin, ...waypoints, destination]
+    const coordsString = allPoints
+      .map(p => `${p.lng},${p.lat}`)
+      .join(';')
+
+    const url = `${OSRM_BASE_URL}/route/v1/${profile}/${coordsString}?overview=full&geometries=geojson&steps=true`
+    
+    const response = await fetch(url)
+    if (!response.ok) {
+      console.error('OSRM request failed:', response.status)
+      return null
+    }
+
+    const data: OSRMResponse = await response.json()
+    
+    if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
+      console.error('OSRM returned no routes:', data.code)
+      return null
+    }
+
+    const route = data.routes[0]
+    
+    return {
+      geometry: {
+        type: 'LineString',
+        coordinates: route.geometry.coordinates,
+      },
+      distance: route.distance,
+      duration: route.duration,
+      waypoints: data.waypoints,
+    }
+  } catch (error) {
+    console.error('Error fetching OSRM route:', error)
+    return null
+  }
+}
+
+// Calculate avoidance waypoints based on hazards
+// For "safest" route, we add waypoints to redirect around high-risk areas
+export function calculateAvoidanceWaypoints(
+  origin: Coordinates,
+  destination: Coordinates,
+  hazards: Hazard[],
+  mode: TravelMode
+): Coordinates[] {
+  // Filter to only active, high-severity hazards
+  const dangerousHazards = hazards.filter(h => 
+    h.is_active && 
+    (h.severity === 'critical' || h.severity === 'high') &&
+    h.penalty >= 15
+  )
+
+  if (dangerousHazards.length === 0) {
+    return []
+  }
+
+  // Calculate the direct line between origin and destination
+  const directPath = {
+    minLng: Math.min(origin.lng, destination.lng),
+    maxLng: Math.max(origin.lng, destination.lng),
+    minLat: Math.min(origin.lat, destination.lat),
+    maxLat: Math.max(origin.lat, destination.lat),
+  }
+
+  // Find hazards that are near the direct path
+  const hazardsNearPath = dangerousHazards.filter(h => {
+    const buffer = 0.005 // ~500m buffer
+    return (
+      h.location.lng >= directPath.minLng - buffer &&
+      h.location.lng <= directPath.maxLng + buffer &&
+      h.location.lat >= directPath.minLat - buffer &&
+      h.location.lat <= directPath.maxLat + buffer
+    )
+  })
+
+  if (hazardsNearPath.length === 0) {
+    return []
+  }
+
+  // Calculate avoidance waypoints by shifting perpendicular to the hazard
+  const waypoints: Coordinates[] = []
+  
+  // Direction vector from origin to destination
+  const dx = destination.lng - origin.lng
+  const dy = destination.lat - origin.lat
+  const length = Math.sqrt(dx * dx + dy * dy)
+  
+  // Perpendicular vector (normalized)
+  const perpX = -dy / length
+  const perpY = dx / length
+  
+  // Avoidance distance based on mode (walking needs more avoidance)
+  const avoidanceDistance = mode === 'walking' ? 0.003 : mode === 'biking' ? 0.002 : 0.001
+
+  for (const hazard of hazardsNearPath.slice(0, 3)) { // Max 3 waypoints
+    // Shift waypoint perpendicular to the path, away from hazard cluster
+    // Determine which side to shift to (alternate or based on hazard position)
+    const hazardProgress = (hazard.location.lng - origin.lng) / dx
+    
+    // Add waypoint slightly before and after the hazard
+    if (hazardProgress > 0.1 && hazardProgress < 0.9) {
+      waypoints.push({
+        lng: hazard.location.lng + perpX * avoidanceDistance,
+        lat: hazard.location.lat + perpY * avoidanceDistance,
+      })
+    }
+  }
+
+  // Sort waypoints by their progress along the route
+  waypoints.sort((a, b) => {
+    const progressA = (a.lng - origin.lng) / dx
+    const progressB = (b.lng - origin.lng) / dx
+    return progressA - progressB
+  })
+
+  return waypoints
+}
+
+// Haversine distance between two points (meters)
+export function haversineDistance(c1: Coordinates, c2: Coordinates): number {
+  const R = 6371000
+  const lat1 = c1.lat * Math.PI / 180
+  const lat2 = c2.lat * Math.PI / 180
+  const dLat = (c2.lat - c1.lat) * Math.PI / 180
+  const dLng = (c2.lng - c1.lng) * Math.PI / 180
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+// Find hazards that are within a certain distance of the route
+export function findHazardsAlongRoute(
+  routeGeometry: GeoJSON.LineString,
+  hazards: Hazard[],
+  bufferMeters: number = 100
+): Hazard[] {
+  const routeCoords = routeGeometry.coordinates as [number, number][]
+  
+  return hazards.filter(hazard => {
+    // Check if hazard is within buffer distance of any route segment
+    for (let i = 0; i < routeCoords.length - 1; i++) {
+      const segmentStart = { lng: routeCoords[i][0], lat: routeCoords[i][1] }
+      const segmentEnd = { lng: routeCoords[i + 1][0], lat: routeCoords[i + 1][1] }
+      
+      // Simple point-to-segment distance check
+      const distToStart = haversineDistance(hazard.location, segmentStart)
+      const distToEnd = haversineDistance(hazard.location, segmentEnd)
+      
+      if (distToStart < bufferMeters || distToEnd < bufferMeters) {
+        return true
+      }
+    }
+    return false
+  })
+}
