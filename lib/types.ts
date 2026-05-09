@@ -102,16 +102,14 @@ export function getSafetyLevel(score: number): 'safe' | 'caution' | 'danger' {
   return 'danger'
 }
 
-// Returns hex colors for MapLibre/Mapbox GL compatibility
-// CSS variables don't work in MapGL paint properties
 export function getSafetyColor(score: number): string {
   const level = getSafetyLevel(score)
   switch (level) {
     case 'safe':
-      return '#22c55e' // Green
+      return 'var(--safety-safe)'
     case 'caution':
-      return '#eab308' // Yellow/amber
+      return 'var(--safety-caution)'
     case 'danger':
-      return '#ef4444' // Red
+      return 'var(--safety-danger)'
   }
 }
