@@ -95,38 +95,69 @@ export async function getOSRMRoute(
   }
 }
 
-// Calculate total hazard penalty for a given point (used to evaluate which side is safer)
-function calculateHazardDensity(
-  point: Coordinates,
-  hazards: Hazard[],
-  radiusMeters: number = 200
-): number {
-  let totalPenalty = 0
-  for (const hazard of hazards) {
-    const dist = haversineDistance(point, hazard.location)
-    if (dist < radiusMeters) {
-      // Weight by proximity - closer hazards contribute more
-      const proximityWeight = 1 - (dist / radiusMeters)
-      totalPenalty += hazard.penalty * proximityWeight
-    }
-  }
-  return totalPenalty
+// Route type determines how aggressively we avoid hazards
+export type RoutePreference = 'safest' | 'balanced' | 'shortest'
+
+// Mode-specific hazard relevance - some hazards matter more for certain modes
+const MODE_HAZARD_RELEVANCE: Record<TravelMode, Record<string, number>> = {
+  walking: {
+    poor_lighting: 2.0,
+    crime_hotspot: 2.0,
+    broken_streetlight: 1.8,
+    accident_history: 0.5,
+    heavy_traffic: 0.3,
+    construction: 1.0,
+  },
+  biking: {
+    poor_lighting: 1.2,
+    crime_hotspot: 1.0,
+    accident_history: 2.0,
+    heavy_traffic: 1.8,
+    construction: 1.5,
+    broken_streetlight: 0.8,
+  },
+  driving: {
+    poor_lighting: 0.5,
+    crime_hotspot: 0.3,
+    accident_history: 2.0,
+    heavy_traffic: 1.5,
+    construction: 1.8,
+    broken_streetlight: 0.3,
+  },
 }
 
-// Calculate avoidance waypoints based on hazards
+// Calculate avoidance waypoints based on hazards, route preference, and travel mode
 // Checks BOTH sides and picks the safer direction for each waypoint
 export function calculateAvoidanceWaypoints(
   origin: Coordinates,
   destination: Coordinates,
   hazards: Hazard[],
-  mode: TravelMode
+  mode: TravelMode,
+  routePreference: RoutePreference = 'safest'
 ): Coordinates[] {
-  // Filter to only active, high-severity hazards
-  const dangerousHazards = hazards.filter(h => 
-    h.is_active && 
-    (h.severity === 'critical' || h.severity === 'high') &&
-    h.penalty >= 15
-  )
+  // Shortest route = no avoidance
+  if (routePreference === 'shortest') {
+    return []
+  }
+
+  // Get mode-specific relevance multipliers
+  const relevance = MODE_HAZARD_RELEVANCE[mode]
+
+  // Filter hazards based on route preference and mode relevance
+  const dangerousHazards = hazards.filter(h => {
+    if (!h.is_active) return false
+    
+    const modeRelevance = relevance[h.hazard_type] || 1.0
+    const effectivePenalty = h.penalty * modeRelevance
+    
+    if (routePreference === 'safest') {
+      // Safest: avoid anything with effective penalty >= 8
+      return effectivePenalty >= 8
+    } else {
+      // Balanced: only avoid critical/high severity with effective penalty >= 15
+      return (h.severity === 'critical' || h.severity === 'high') && effectivePenalty >= 15
+    }
+  })
 
   if (dangerousHazards.length === 0) {
     return []
@@ -140,9 +171,9 @@ export function calculateAvoidanceWaypoints(
     maxLat: Math.max(origin.lat, destination.lat),
   }
 
-  // Find hazards that are near the direct path
+  // Find hazards that are near the direct path - larger buffer for safest route
+  const buffer = routePreference === 'safest' ? 0.01 : 0.006 // ~1km or ~600m
   const hazardsNearPath = dangerousHazards.filter(h => {
-    const buffer = 0.008 // ~500m buffer
     return (
       h.location.lng >= directPath.minLng - buffer &&
       h.location.lng <= directPath.maxLng + buffer &&
@@ -155,8 +186,12 @@ export function calculateAvoidanceWaypoints(
     return []
   }
 
-  // Sort hazards by penalty (highest first) to prioritize avoiding worst hazards
-  const sortedHazards = [...hazardsNearPath].sort((a, b) => b.penalty - a.penalty)
+  // Sort hazards by mode-adjusted penalty (highest first)
+  const sortedHazards = [...hazardsNearPath].sort((a, b) => {
+    const penaltyA = a.penalty * (relevance[a.hazard_type] || 1.0)
+    const penaltyB = b.penalty * (relevance[b.hazard_type] || 1.0)
+    return penaltyB - penaltyA
+  })
 
   const waypoints: Coordinates[] = []
   
@@ -165,14 +200,21 @@ export function calculateAvoidanceWaypoints(
   const dy = destination.lat - origin.lat
   const length = Math.sqrt(dx * dx + dy * dy)
   
+  if (length === 0) return []
+  
   // Perpendicular vectors (normalized) - both directions
   const perpX = -dy / length
   const perpY = dx / length
   
-  // Avoidance distance based on mode (walking needs more avoidance)
-  const avoidanceDistance = mode === 'walking' ? 0.003 : mode === 'biking' ? 0.002 : 0.001
+  // Avoidance distance based on mode AND route preference
+  // Safest routes use larger avoidance distances
+  const baseDistance = mode === 'walking' ? 0.004 : mode === 'biking' ? 0.003 : 0.002
+  const avoidanceDistance = routePreference === 'safest' ? baseDistance * 1.5 : baseDistance
 
-  for (const hazard of sortedHazards.slice(0, 3)) { // Max 3 waypoints
+  // Max waypoints based on route preference
+  const maxWaypoints = routePreference === 'safest' ? 4 : 2
+
+  for (const hazard of sortedHazards.slice(0, maxWaypoints)) {
     const hazardProgress = dx !== 0 ? (hazard.location.lng - origin.lng) / dx : 0.5
     
     // Only add waypoint if hazard is along the middle portion of the path
@@ -187,9 +229,9 @@ export function calculateAvoidanceWaypoints(
         lat: hazard.location.lat - perpY * avoidanceDistance,
       }
 
-      // Calculate hazard density on both sides
-      const leftDensity = calculateHazardDensity(waypointLeft, dangerousHazards, 300)
-      const rightDensity = calculateHazardDensity(waypointRight, dangerousHazards, 300)
+      // Calculate hazard density on both sides using mode-adjusted penalties
+      const leftDensity = calculateHazardDensityForMode(waypointLeft, dangerousHazards, mode, 400)
+      const rightDensity = calculateHazardDensityForMode(waypointRight, dangerousHazards, mode, 400)
 
       // Pick the side with FEWER/LOWER hazards
       const bestWaypoint = leftDensity <= rightDensity ? waypointLeft : waypointRight
@@ -206,6 +248,27 @@ export function calculateAvoidanceWaypoints(
   })
 
   return waypoints
+}
+
+// Calculate hazard density with mode-specific relevance
+function calculateHazardDensityForMode(
+  point: Coordinates,
+  hazards: Hazard[],
+  mode: TravelMode,
+  radiusMeters: number = 200
+): number {
+  const relevance = MODE_HAZARD_RELEVANCE[mode]
+  let totalPenalty = 0
+  
+  for (const hazard of hazards) {
+    const dist = haversineDistance(point, hazard.location)
+    if (dist < radiusMeters) {
+      const modeRelevance = relevance[hazard.hazard_type] || 1.0
+      const proximityWeight = 1 - (dist / radiusMeters)
+      totalPenalty += hazard.penalty * modeRelevance * proximityWeight
+    }
+  }
+  return totalPenalty
 }
 
 // Haversine distance between two points (meters)
