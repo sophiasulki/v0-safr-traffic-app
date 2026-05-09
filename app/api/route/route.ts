@@ -13,12 +13,13 @@ export async function POST(request: Request) {
     const hazards = await getActiveHazards()
 
     // Calculate waypoints for safer routing (only for safest/balanced routes)
-    // Uses cost-benefit analysis: max 0.1km extra per 1 penalty point avoided
     let waypoints: { lng: number; lat: number }[] = []
     if (route_type === 'safest') {
-      waypoints = calculateAvoidanceWaypoints(origin, destination, hazards, travel_mode, 'safest')
+      waypoints = calculateAvoidanceWaypoints(origin, destination, hazards, travel_mode)
     } else if (route_type === 'balanced') {
-      waypoints = calculateAvoidanceWaypoints(origin, destination, hazards, travel_mode, 'balanced')
+      // For balanced, only avoid critical hazards
+      const criticalHazards = hazards.filter(h => h.severity === 'critical')
+      waypoints = calculateAvoidanceWaypoints(origin, destination, criticalHazards, travel_mode)
     }
     // For 'fastest', no avoidance waypoints - direct route
 
