@@ -30,12 +30,19 @@ export async function POST(request: Request) {
     let finalRoute = directRoute
     let routeHazards = directRouteHazards
 
+    console.log(`[v0] Route type: ${route_type}`)
+    console.log(`[v0] Direct route score: ${directRouteScore}, hazards: ${directRouteHazards.length}`)
+
     if (route_type === 'safest' || route_type === 'balanced') {
       const avoidanceHazards = route_type === 'balanced' 
         ? hazards.filter(h => h.severity === 'critical')
         : hazards
 
+      console.log(`[v0] Total hazards: ${hazards.length}, avoidance hazards: ${avoidanceHazards.length}`)
+      
       const waypoints = calculateAvoidanceWaypoints(origin, destination, avoidanceHazards, travel_mode)
+      
+      console.log(`[v0] Generated ${waypoints.length} avoidance waypoints`)
       
       if (waypoints.length > 0) {
         const safeRoute = await getOSRMRoute(origin, destination, travel_mode, waypoints)
@@ -45,15 +52,23 @@ export async function POST(request: Request) {
           const safeRouteHazards = findHazardsAlongRoute(safeRoute.geometry, hazards, 150)
           const safeRouteScore = calculateRouteScoreFromHazards(safeRouteHazards, travel_mode)
           
+          console.log(`[v0] Safe route score: ${safeRouteScore}, hazards: ${safeRouteHazards.length}`)
+          console.log(`[v0] Direct distance: ${directRoute.distance}m, Safe distance: ${safeRoute.distance}m`)
+          
           // Only use the safe route if it's ACTUALLY safer
           // Also check that the detour isn't excessive (max 50% longer)
           const maxAllowedDistance = directRoute.distance * 1.5
           
           if (safeRouteScore > directRouteScore && safeRoute.distance <= maxAllowedDistance) {
+            console.log(`[v0] Using SAFE route (better score)`)
             finalRoute = safeRoute
             routeHazards = safeRouteHazards
+          } else {
+            console.log(`[v0] Keeping DIRECT route (safe route not better: score ${safeRouteScore} vs ${directRouteScore}, distance ${safeRoute.distance} vs max ${maxAllowedDistance})`)
           }
         }
+      } else {
+        console.log(`[v0] No waypoints generated - no dangerous hazards near path`)
       }
     }
     // For 'fastest', we already have the direct route
